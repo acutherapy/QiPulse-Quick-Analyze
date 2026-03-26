@@ -177,10 +177,11 @@ function scoreSystem(s, trouble, p){
 }
 
 function levelSystem(score){
- if(score<=25) return {label:"Optimal",color:"#22c55e"};
- if(score<=50) return {label:"Balanced",color:"#60A5FA"};
- if(score<=75) return {label:"Mild Imbalance",color:"#FBBF24"};
- return {label:"Recovery Needed",color:"#F87171"};
+ if(score<=20) return {label:"Optimal",color:"#22c55e"};
+ if(score<=40) return {label:"Mild Warning",color:"#84cc16"};
+ if(score<=60) return {label:"Moderate Imbalance",color:"#eab308"};
+ if(score<=80) return {label:"Severe Imbalance",color:"#f97316"};
+ return {label:"Critical Imbalance",color:"#ef4444"};
 }
 
 function clinicalInsight(s, sl, p){
@@ -213,46 +214,66 @@ function sleepTypeTCM(troubleSleep){
 
 function therapyPlan(s, sl, p){
   let troubleSleep = 10 - sl;
-  let points=[], method=[], sessions="";
+  let points=[], method=[];
 
   if(troubleSleep >=8){
     points.push("HT7 (Shenmen)","LV3 (Taichong)","PC6 (Neiguan)");
     method.push("Clear Heart Fire","Calm Shen","Regulate Liver");
-    sessions="6–10 sessions (stabilize sleep)";
-  }
-  else if(troubleSleep >=5){
+  } else if(troubleSleep >=5){
     points.push("GB34 (Yanglingquan)","LV3 (Taichong)");
     method.push("Soothe Liver Qi","Regulate Gallbladder");
-    sessions="4–8 sessions (restore rhythm)";
-  }
-  else if(troubleSleep >=2){
+  } else if(troubleSleep >=2){
     points.push("ST36 (Zusanli)","BL20 (Pishu)");
     method.push("Tonify Spleen Qi","Nourish Blood");
-    sessions="3–6 sessions (deepen sleep)";
+  } else {
+    points.push("DU20 (Baihui)");
+    method.push("Maintain Wellness");
   }
 
   if(p >=5){
     points.push("Ashi points","LI4 (Hegu)");
     method.push("Open meridians","Release tension");
+  } else if(p >=2) {
+    points.push("LI4 (Hegu)");
+    method.push("Promote circulation");
   }
 
+  // 去重
+  points = [...new Set(points)];
+  method = [...new Set(method)];
+
   return `<b>Acupuncture:</b> ${points.join(" / ")}<br>
-  <b>Method:</b> ${method.join(" + ")}<br>
-  <b>Plan:</b> ${sessions}`;
+  <b>Method:</b> ${method.join(" + ")}`;
 }
 
 function salesLine(score){
-  if(score <= 25) return "System balanced · maintain wellness";
-  if(score <= 50) return "Mild imbalance · recommended adjustment";
-  if(score <= 75) return "Recovery phase · active care advised";
-  return "Significant imbalance · intervention recommended";
+  if(score <= 20) return "System balanced · maintain wellness";
+  if(score <= 40) return "Mild imbalance · recommended early adjustment";
+  if(score <= 60) return "Moderate imbalance · primary care advised";
+  if(score <= 80) return "Severe imbalance · advanced intervention needed";
+  return "Critical imbalance · intensive recovery recommended";
 }
 
 function plan(score){
- if(score <= 25) return "Maintenance: 1 session / month";
- if(score <= 50) return "Stabilize: 2–3 sessions";
- if(score <= 75) return "Adjust: 3–5 sessions";
- return "Recovery: 6–10 sessions";
+  let pkgName = "", sessions = "", desc = "";
+  if(score <= 20) {
+    pkgName = "TUNE-UP"; sessions = "1-2 Sessions"; desc = "Quick relief and wellness maintenance";
+  } else if(score <= 40) {
+    pkgName = "BASE Level"; sessions = "6 Sessions"; desc = "Address mild imbalances and stabilize energy";
+  } else if(score <= 60) {
+    pkgName = "PRIMARY Level"; sessions = "12 Sessions"; desc = "Resolve moderate conditions and restore rhythm";
+  } else if(score <= 80) {
+    pkgName = "ADVANCED Level"; sessions = "18 Sessions"; desc = "Deep functional recovery for severe issues";
+  } else {
+    pkgName = "INTENSE Level"; sessions = "24 Sessions"; desc = "Intensive rehabilitation for max effect";
+  }
+
+  return `
+    <div style="background:rgba(251,191,36,0.15); border:1px solid rgba(251,191,36,0.3); border-radius:8px; padding:10px; margin-top:15px;">
+      <span style="color:#FBBF24; font-weight:bold; font-size:15px;">Target Package: ${pkgName} (${sessions})</span><br>
+      <span style="font-size:13px; opacity:0.8;">Action: ${desc}</span>
+    </div>
+  `;
 }
 
 // ==========================================
@@ -281,8 +302,7 @@ function updateExplainAndDiagnosis(){
     <span style="opacity:0.8">Sleep Pattern: ${sleepTxt}</span>
     <br><br>
     ${therapy}
-    <br><br>
-    <i>${planTxt}</i>
+    ${planTxt}
   `;
 }
 
@@ -329,12 +349,13 @@ function drawGauge(id, value, label){
 
   ctx.clearRect(0,0,W,H);
 
-  // 彩色区
+  // 彩色区 (统一为5阶段)
   const zones = [
-    [0,25,"#22c55e"],
-    [25,50,"#eab308"],
-    [50,75,"#f97316"],
-    [75,100,"#ef4444"]
+    [0,20,"#22c55e"],   // Green
+    [20,40,"#84cc16"],  // Lime
+    [40,60,"#eab308"],  // Yellow
+    [60,80,"#f97316"],  // Orange
+    [80,100,"#ef4444"]  // Red
   ];
 
   zones.forEach(z=>{
