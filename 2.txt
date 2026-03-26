@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>QiPulse Five Elements Complete</title>
+
+<style>
+body{
+  margin:0;
+  background:#020817;
+  color:white;
+  font-family:sans-serif;
+  height:100vh;
+}
+
+#wrap{ display:flex; gap:30px; }
+#gaugeWrap{
+  flex-wrap:nowrap;
+}
+/* ⭐ 仪表横排 */
+#gaugeWrap{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:10px;
+  margin-top:20px;
+}
+
+/* ⭐ 每个仪表大小 */
+#gaugeWrap canvas{
+  width:90px;
+  height:60px;
+}
+#panel{ width:260px; }
+
+input[type=range]{
+  width:100%;
+}
+
+datalist{
+  display:flex;
+  justify-content:space-between;
+  width:100%;
+  padding:0 2px;
+}
+
+datalist option{
+  font-size:10px;
+  color:#aaa;
+}
+#explain{
+  margin-top:10px;
+  font-size:14px;
+  color:#cbd5f5;
+}
+
+#diagnosis{
+  margin-top:15px;
+  padding:10px;
+  background:rgba(255,255,255,0.05);
+  border-radius:10px;
+}
+</style>
+</head>
+
+<body>
+
+<div id="wrap">
+  <canvas id="c"></canvas>
+
+  <div id="panel">
+    <h3>Input</h3>
+
+    <div>
+  Stress
+  <input type="range" id="stress" min="0" max="10" step="1" value="6" list="ticks">
+</div>
+
+<div>
+  Trouble Sleep
+<input type="range" id="sleep" min="0" max="10" step="1" value="5" list="ticks">
+</div>
+
+<div>
+  Pain
+  <input type="range" id="pain" min="0" max="10" step="1" value="6" list="ticks">
+</div>
+
+<datalist id="ticks">
+  <option value="0">
+  <option value="1">
+  <option value="2">
+  <option value="3">
+  <option value="4">
+  <option value="5">
+  <option value="6">
+  <option value="7">
+  <option value="8">
+  <option value="9">
+  <option value="10">
+</datalist>
+
+    <button onclick="apply()">Analyze</button>
+<div id="gaugeWrap">
+  <canvas id="g_sys"></canvas>
+  <canvas id="g_stress"></canvas>
+  <canvas id="g_sleep"></canvas>
+  <canvas id="g_pain"></canvas>
+</div>
+    <div id="explain"></div>
+    <div id="diagnosis"></div>
+  </div>
+</div>
+
+<script>
+const c = document.getElementById("c");
+const ctx = c.getContext("2d");
+
+c.width = 420;
+c.height = 820;
+
+const cx = c.width/2;
+const cy = c.height/2;
+
+let time = 0;
+
+// ===== 数据 =====
+let stress=6, sleep=5, pain=6;
+
+// ===== 位置（新增肺区）=====
+const ZONES = {
+  head:{x:cx,y:cy-260},
+  lung:{x:cx,y:cy-120},     // ✅ 新增白球（肺）
+  chestL:{x:cx-40,y:cy},
+  chestR:{x:cx+40,y:cy},
+  abdomen:{x:cx,y:cy+240}
+};
+
+const COLORS = {
+  fire:"#ff2b2b",
+  earth:"#ffd400",
+  water:"#00aaff",
+  wood:"#00ff88",
+  metal:"#ffffff" // ✅ 白（肺）
+};
+
+// ===== 粒子 =====
+let particles = [];
+
+// ===== ⭐评分系统（不变）=====
+function scoreSystem(s,sl,p){
+ let S=10-s, SL=sl, P=10-p;
+ let vals=[S,SL,P];
+ let min=Math.min(...vals);
+ let w=vals.map(v=>v===min?0.5:0.25);
+ let score=(S*w[0]+SL*w[1]+P*w[2])*10;
+ return Math.max(0,Math.min(100,Math.round(score)));
+}
+
+// ===== ⭐分层 =====
+function levelSystem(score){
+ if(score>=90) return {label:"Optimal",color:"#6EE7B7",msg:"System in optimal balance"};
+ if(score>=75) return {label:"Balanced",color:"#60A5FA",msg:"Stable with minor fluctuation"};
+ if(score>=60) return {label:"Mild Imbalance",color:"#FBBF24",msg:"Early imbalance detected"};
+ return {label:"Recovery Needed",color:"#F87171",msg:"System under stress"};
+}
+
+// ===== ⭐解释 =====
+function insight(s,sl,p){
+
+ let t=[];
+
+ // ===== Stress 修复 =====
+ if(s <= 2) t.push("No stress");
+ else if(s <=5) t.push("Mild stress");
+ else if(s <=8) t.push("Moderate stress");
+ else t.push("High stress");
+
+ // ===== Sleep（已反转逻辑）=====
+ let troubleSleep = 10 - sl;
+
+ if(troubleSleep >= 8) t.push("Sleep severely disrupted");
+ else if(troubleSleep >=5) t.push("Sleep unstable");
+ else if(troubleSleep >=2) t.push("Sleep slightly affected");
+ else t.push("Sleep good");
+
+ // ===== Pain =====
+ if(p >=8) t.push("High body tension");
+ else if(p >=5) t.push("Moderate tension");
+ else if(p >=2) t.push("Mild tension");
+ else t.push("Body relaxed");
+
+ return t.join(" • ");
+}
+
+function sleepType(troubleSleep){
+
+ if(troubleSleep >= 8){
+   return "Difficulty falling asleep";
+ }
+ else if(troubleSleep >=5){
+   return "Frequent waking";
+ }
+ else if(troubleSleep >=2){
+   return "Light sleep";
+ }
+ else{
+   return "Deep sleep";
+ }
+}
+// ===== ⭐套餐 =====
+function plan(score){
+ if(score>=90) return "Maintenance: 1 session / month";
+ if(score>=75) return "Stabilize: 2–3 sessions";
+ if(score>=60) return "Adjust: 3–5 sessions";
+ return "Recovery: 6–10 sessions";
+}
+
+// ===== 输入应用 =====
+function apply(){
+
+  stress = +document.getElementById("stress").value;
+  let troubleSleep = +document.getElementById("sleep").value;
+  sleep = 10 - troubleSleep;
+  pain   = +document.getElementById("pain").value;
+
+  initParticles();
+  explain();
+  diagnosis();
+}
+
+// ===== 粒子（肺逻辑推演）=====
+function initParticles(){
+
+  particles = [];
+
+  function gen(zone, level){
+    let count = Math.max(1, Math.floor(level*1.5));
+    for(let i=0;i<count;i++){
+      particles.push({
+        zone,
+        angle:Math.random()*Math.PI*2,
+        radius:15 + Math.random()*20,
+        speed:0.002 + Math.random()*0.003
+      });
+    }
+  }
+
+  gen("head", stress);
+  gen("chestL", pain);
+  gen("chestR", 10-sleep);
+  gen("abdomen", sleep);
+
+  // ✅ 肺：由 stress + sleep 共同决定
+  let lungLevel = (stress + (10 - sleep)) / 2;
+  gen("lung", lungLevel);
+}
+
+// ===== 彩虹 =====
+function rainbow(t){
+  let r = Math.sin(t)*127 + 128;
+  let g = Math.sin(t+2)*127 + 128;
+  let b = Math.sin(t+4)*127 + 128;
+  return `rgb(${r},${g},${b})`;
+}
+
+// ===== Aura =====
+function drawAura(){
+
+  let count = 220;
+
+  let weakAlpha = 1 - (10-sleep)*0.06;
+  let stressAmp = stress*0.6;
+
+  for(let i=0;i<count;i++){
+
+    let angle = (i/count)*Math.PI*2;
+
+    let r1 = 90;
+    let r2 = 320;
+
+    if(pain > 0){
+      let blockFreq = 0.5 + pain*0.4;
+      let threshold = 0.95 - pain*0.04;
+      let blockSignal = Math.sin(angle*blockFreq*6 + time*2);
+      if(blockSignal > threshold) continue;
+    }
+
+    let spike = Math.sin(angle*20 + time*6)*stressAmp;
+    r1 += spike;
+    r2 += spike;
+
+    let x1 = cx + Math.cos(angle)*r1;
+    let y1 = cy + Math.sin(angle)*r2;
+
+    let x2 = cx + Math.cos(angle)*(r1+12);
+    let y2 = cy + Math.sin(angle)*(r2+12);
+
+    ctx.globalAlpha = Math.max(0.2, weakAlpha);
+    ctx.strokeStyle = rainbow(i*0.05 + time*2);
+    ctx.lineWidth = 2 + stress*0.1;
+
+    ctx.beginPath();
+    ctx.moveTo(x1,y1);
+    ctx.lineTo(x2,y2);
+    ctx.stroke();
+  }
+
+  ctx.globalAlpha = 1;
+}
+
+// ===== 主球 =====
+function drawCore(x,y,color,level){
+
+  let pulse = 1 + Math.sin(time*2)*0.1;
+
+  ctx.shadowBlur = 40;
+  ctx.shadowColor = color;
+
+  let g = ctx.createRadialGradient(x,y,0,x,y,60*level*pulse);
+  g.addColorStop(0,color);
+  g.addColorStop(1,"transparent");
+
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x,y,60*level*pulse,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+}
+
+// ===== 粒子 =====
+function drawParticles(){
+
+  particles.forEach(p=>{
+
+    let z = ZONES[p.zone];
+
+    let level =
+      p.zone==="head"?stress:
+      p.zone==="chestL"?pain:
+      p.zone==="chestR"?10-sleep:
+      p.zone==="lung"?(stress+(10-sleep))/2:
+      sleep;
+
+    p.angle += p.speed;
+
+    let drift = sleep<5 ? 0.3 : -0.2;
+
+    let x = z.x + Math.cos(p.angle)*p.radius;
+    let y = z.y + Math.sin(p.angle)*p.radius + drift;
+
+    let color =
+      p.zone==="head"?COLORS.fire:
+      p.zone==="chestL"?COLORS.wood:
+      p.zone==="chestR"?COLORS.earth:
+      p.zone==="lung"?COLORS.metal:
+      COLORS.water;
+
+    let size = 3 + level*0.5;
+
+    let g = ctx.createRadialGradient(x,y,0,x,y,size);
+    g.addColorStop(0,color);
+    g.addColorStop(1,"transparent");
+
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x,y,size,0,Math.PI*2);
+    ctx.fill();
+  });
+}
+
+// ===== 身体 =====
+function drawBody(){
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, 90, 320, 0, 0, Math.PI*2);
+  ctx.strokeStyle = "white";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+// ===== 文本 =====
+function explain(){
+  let troubleSleep = 10 - sleep;
+
+  document.getElementById("explain").innerHTML =
+  `Stress: ${stress}<br>
+   Pain: ${pain}<br>
+   Trouble Sleep: ${troubleSleep}`;
+}
+
+<!-- ✅ ENGLISH VERSION · drop-in replacement (same system, upgraded wording) -->
+
+
+// ==========================
+// 🧠 1️⃣ Clinical Insight System
+// ==========================
+function clinicalInsight(s, sl, p){
+
+  let txt=[];
+
+  // 🔹 Stress → Nervous System
+  if(s <=2) txt.push("Nervous system stable");
+  else if(s<=5) txt.push("Mild tension (Qi constraint)");
+  else if(s<=8) txt.push("Moderate tension (Liver Qi rising)");
+  else txt.push("High tension (Liver fire disturbing)");
+
+  // 🔹 Trouble Sleep (inverted from sleep)
+  let troubleSleep = 10 - sl;
+
+  if(troubleSleep >=8){
+    txt.push("Difficulty falling asleep (Heart fire / Liver fire)");
+  }
+  else if(troubleSleep >=5){
+    txt.push("Frequent waking / vivid dreams (Liver Qi / Gallbladder)");
+  }
+  else if(troubleSleep >=2){
+    txt.push("Light sleep (Spleen Qi / Blood deficiency)");
+  }
+  else{
+    txt.push("Sleep stable");
+  }
+
+  // 🔹 Pain → Qi/Blood level
+  if(p >=8) txt.push("Significant pain (Qi stagnation & blood stasis)");
+  else if(p >=5) txt.push("Moderate pain (meridian obstruction)");
+  else if(p >=2) txt.push("Mild discomfort (Qi stagnation)");
+  else txt.push("Meridians flowing");
+
+  return txt.join(" • ");
+}
+
+// ==========================
+// 🛏 2️⃣ Sleep Pattern (TCM)
+// ==========================
+function sleepTypeTCM(troubleSleep){
+
+  if(troubleSleep >=8) return "Difficulty falling asleep → Heart Fire / Liver Fire";
+  if(troubleSleep >=5) return "Frequent waking → Liver Qi / Gallbladder";
+  if(troubleSleep >=2) return "Light sleep → Spleen Qi / Blood deficiency";
+  return "Deep sleep → Balanced";
+}
+
+// ==========================
+// 💉 3️⃣ Therapy Plan
+// ==========================
+function therapyPlan(s, sl, p){
+
+  let troubleSleep = 10 - sl;
+
+  let points=[];
+  let method=[];
+  let sessions="";
+
+  // 🔹 Sleep-driven logic
+  if(troubleSleep >=8){
+    points.push("HT7 (Shenmen)","LV3 (Taichong)","PC6 (Neiguan)");
+    method.push("Clear Heart Fire","Calm Shen","Regulate Liver");
+    sessions="6–10 sessions (stabilize sleep)";
+  }
+  else if(troubleSleep >=5){
+    points.push("GB34 (Yanglingquan)","LV3 (Taichong)");
+    method.push("Soothe Liver Qi","Regulate Gallbladder");
+    sessions="4–8 sessions (restore rhythm)";
+  }
+  else if(troubleSleep >=2){
+    points.push("ST36 (Zusanli)","BL20 (Pishu)");
+    method.push("Tonify Spleen Qi","Nourish Blood");
+    sessions="3–6 sessions (deepen sleep)";
+  }
+
+  // 🔹 Pain overlay
+  if(p >=5){
+    points.push("Ashi points","LI4 (Hegu)");
+    method.push("Open meridians","Release tension");
+  }
+
+  return `
+  <b>Acupuncture:</b> ${points.join(" / ")}<br>
+  <b>Method:</b> ${method.join(" + ")}<br>
+  <b>Plan:</b> ${sessions}
+  `;
+}
+
+// ==========================
+// 💰 4️⃣ Sales Line
+// ==========================
+function salesLine(score){
+
+  if(score >=80) return "System balanced · maintain wellness";
+  if(score >=65) return "Mild imbalance · recommended adjustment";
+  if(score >=50) return "Recovery phase · active care advised";
+  return "Significant imbalance · intervention recommended";
+}
+
+// ==========================
+// 🧾 5️⃣ Replace diagnosis()
+// ==========================
+function diagnosis(){
+
+  // ✅ 防止未定义
+  if(typeof scoreSystem !== "function") return;
+
+  let score = scoreSystem(stress, sleep, pain) || 0;
+  let lvl = levelSystem(score) || {label:"", color:"#fff"};
+
+  let troubleSleep = 10 - sleep;
+
+  // ✅ 强制字符串（防 undefined）
+  let sales = salesLine ? salesLine(score) : "";
+  let clinical = clinicalInsight ? clinicalInsight(stress,sleep,pain) : "";
+  let sleepTxt = sleepTypeTCM ? sleepTypeTCM(troubleSleep) : "";
+  let therapy = therapyPlan ? therapyPlan(stress,sleep,pain) : "";
+  let planTxt = plan ? plan(score) : "";
+
+  document.getElementById("diagnosis").innerHTML = `
+
+    <b style="color:${lvl.color}; font-size:20px;">
+      ${sales}
+    </b><br>
+
+    <span style="font-size:16px; opacity:0.9;">
+      Score: ${score} / 100 ${lvl.label ? `(${lvl.label})` : ""}
+    </span>
+
+    <br><br>
+
+    ${clinical}<br>
+
+    <span style="opacity:0.8">
+      Sleep Pattern: ${sleepTxt}
+    </span>
+
+    <br><br>
+
+    ${therapy}
+
+    <br><br>
+
+    <i>${planTxt}</i>
+  `;
+}
+
+// ===== 主循环 =====
+function render(){
+
+  ctx.clearRect(0,0,c.width,c.height);
+
+  drawAura();
+
+  drawCore(ZONES.head.x, ZONES.head.y, COLORS.fire, 0.3 + stress*0.07);
+  drawCore(ZONES.lung.x, ZONES.lung.y, COLORS.metal, 0.3 + (stress+(10-sleep))/20); // ✅ 白球
+  drawCore(ZONES.chestL.x, ZONES.chestL.y, COLORS.wood, 0.3 + pain*0.07);
+  drawCore(ZONES.chestR.x, ZONES.chestR.y, COLORS.earth, 0.3 + (10-sleep)*0.07);
+  drawCore(ZONES.abdomen.x, ZONES.abdomen.y, COLORS.water, 0.3 + sleep*0.07);
+
+  drawParticles();
+  drawBody();
+
+  time += 0.02;
+
+  requestAnimationFrame(render);
+}
+
+// ===== init =====
+apply();
+render();
+// =======================
+// 🧭 仪表盘系统（追加）
+// =======================
+
+let gVal = {sys:0, stress:0, sleep:0, pain:0};
+let gTarget = {sys:0, stress:0, sleep:0, pain:0};
+
+function drawGauge(canvasId, value, label){
+
+  const c = document.getElementById(canvasId);
+  const ctx = c.getContext("2d");
+
+  c.width = 120;
+  c.height = 70;
+
+  ctx.clearRect(0,0,c.width,c.height);
+
+  const cx = c.width/2;
+  const cy = 100;
+  const r = 40;
+
+  for(let i=0;i<100;i++){
+    let a = Math.PI*(i/100);
+    ctx.strokeStyle = `hsl(${120-i},100%,50%)`;
+
+    ctx.beginPath();
+    ctx.arc(cx,cy,r,a,a+0.02);
+    ctx.stroke();
+  }
+
+  let ang = Math.PI*(value/100);
+
+  ctx.beginPath();
+  ctx.moveTo(cx,cy);
+  ctx.lineTo(cx+Math.cos(ang)*r, cy-Math.sin(ang)*r);
+  ctx.strokeStyle="white";
+  ctx.lineWidth=3;
+  ctx.stroke();
+
+  ctx.fillStyle="white";
+  ctx.fillText(label, cx-30, 20);
+  ctx.fillText(Math.round(value), cx-10, 65);
+}
+
+// 动画
+function updateGauges(){
+  for(let k in gVal){
+    gVal[k] += (gTarget[k] - gVal[k]) * 0.08;
+  }
+
+  drawGauge("g_sys", gVal.sys, "System");
+  drawGauge("g_stress", gVal.stress, "Stress");
+  drawGauge("g_sleep", gVal.sleep, "Sleep");
+  drawGauge("g_pain", gVal.pain, "Pain");
+}
+
+// =======================
+// 🔗 挂到 apply()
+// =======================
+const _apply = apply;
+apply = function(){
+
+  _apply(); // 原逻辑
+
+  let score = scoreSystem(stress,sleep,pain);
+
+  gTarget.sys = score;
+  gTarget.stress = stress*10;
+  gTarget.sleep = sleep*10;
+  gTarget.pain = pain*10;
+};
+
+// =======================
+// 🔗 挂到 render()
+// =======================
+const _render = render;
+render = function(){
+
+  _render(); // 原系统
+  updateGauges(); // 叠加仪表
+};
+</script>
+</body>
+</html>

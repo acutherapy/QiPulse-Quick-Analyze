@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>QiPulse Five Elements Complete & 1.txt Dashboard</title>
+<style>
+body{
+  margin:0;
+  background:#020817;
+  color:white;
+  font-family:sans-serif;
+  height:100vh;
+}
+
+#wrap{ display:flex; gap:30px; }
+
+#panel{ width:380px; }
+
+input[type=range]{ width:100%; }
+
+/* ===== 刻度 ===== */
+.scale-labels {
+  display:flex;
+  justify-content:space-between;
+  width:100%;
+  font-size:10px;
+  color:#888;
+  margin-top:2px;
+}
+.scale-labels span {
+  width:15px;
+  text-align:center;
+}
+
+/* ===== 仪表区域 (From 1.txt) ===== */
+#gaugeWrap{
+  display:flex;
+  flex-wrap: nowrap; /* 强制水平不换行 */
+  justify-content: space-between;
+  gap:10px;
+  margin-top:20px;
+}
+
+.gItem{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  flex: 1; /* 平均分配剩余空间 */
+}
+
+#gaugeWrap canvas{
+  width: 100%;
+  max-width: 80px;
+  height: auto; /* 根据宽度保持原始比例 */
+}
+
+.gText{
+  font-size:12px;
+  color:#aaa;
+  margin-top:6px;
+  white-space: nowrap;
+}
+
+/* ===== 输出 ===== */
+#explain{
+  margin-top:10px;
+  font-size:14px;
+  color:#cbd5f5;
+}
+
+#diagnosis{
+  margin-top:15px;
+  padding:10px;
+  background:rgba(255,255,255,0.05);
+  border-radius:10px;
+}
+</style>
+</head>
+
+<body>
+<div id="wrap">
+  <!-- 核心逻辑：动画画布 (从文件2保留) -->
+  <canvas id="c"></canvas>
+
+  <!-- 控制面板及仪表盘 (完全保留自文件1) -->
+  <div id="panel">
+    <h3>Input</h3>
+
+    <div style="margin-bottom: 15px;">
+      <div>Stress (0轻 - 10重)</div>
+      <input type="range" id="stress" min="0" max="10" value="6">
+      <div class="scale-labels"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
+    </div>
+
+    <div style="margin-bottom: 15px;">
+      <div>Trouble Sleep (0轻 - 10重)</div>
+      <input type="range" id="sleep" min="0" max="10" value="5">
+      <div class="scale-labels"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
+    </div>
+
+    <div style="margin-bottom: 15px;">
+      <div>Pain (0轻 - 10重)</div>
+      <input type="range" id="pain" min="0" max="10" value="6">
+      <div class="scale-labels"><span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span></div>
+    </div>
+
+    <button onclick="apply()">Analyze</button>
+
+    <!-- 仪表 -->
+    <div id="gaugeWrap">
+      <div class="gItem">
+        <canvas id="g_sys"></canvas>
+        <div class="gText" id="txt_sys"></div>
+      </div>
+      <div class="gItem">
+        <canvas id="g_stress"></canvas>
+        <div class="gText" id="txt_stress"></div>
+      </div>
+      <div class="gItem">
+        <canvas id="g_sleep"></canvas>
+        <div class="gText" id="txt_sleep"></div>
+      </div>
+      <div class="gItem">
+        <canvas id="g_pain"></canvas>
+        <div class="gText" id="txt_pain"></div>
+      </div>
+    </div>
+
+    <div id="explain"></div>
+    <div id="diagnosis"></div>
+  </div>
+</div>
+
+<script>
+// ==========================================
+// 1. 基础配置 (来自2.txt)
+// ==========================================
+const c = document.getElementById("c");
+const ctx = c.getContext("2d");
+
+c.width = 420;
+c.height = 820;
+
+const cx = c.width/2;
+const cy = c.height/2;
+
+let time = 0;
+let stress=6, sleep=5, pain=6;
+
+const ZONES = {
+  head:{x:cx,y:cy-260},
+  lung:{x:cx,y:cy-120},
+  chestL:{x:cx-40,y:cy},
+  chestR:{x:cx+40,y:cy},
+  abdomen:{x:cx,y:cy+240}
+};
+
+const COLORS = {
+  fire:"#ff2b2b",
+  earth:"#ffd400",
+  water:"#00aaff",
+  wood:"#00ff88",
+  metal:"#ffffff"
+};
+
+let particles = [];
+
+// ==========================================
+// 2. 诊断逻辑与评分系统 (来自2.txt)
+// ==========================================
+function scoreSystem(s, trouble, p){
+  // 严重度评分（0=极佳，100=极度不适）
+  let vals = [s, trouble, p];
+  let sorted = [...vals].sort((a,b)=>b-a);
+  let score = (sorted[0]*0.5 + sorted[1]*0.25 + sorted[2]*0.25)*10;
+  return Math.max(0,Math.min(100,Math.round(score)));
+}
+
+function levelSystem(score){
+ if(score<=25) return {label:"Optimal",color:"#22c55e"};
+ if(score<=50) return {label:"Balanced",color:"#60A5FA"};
+ if(score<=75) return {label:"Mild Imbalance",color:"#FBBF24"};
+ return {label:"Recovery Needed",color:"#F87171"};
+}
+
+function clinicalInsight(s, sl, p){
+  let txt=[];
+  if(s <=2) txt.push("Nervous system stable");
+  else if(s<=5) txt.push("Mild tension (Qi constraint)");
+  else if(s<=8) txt.push("Moderate tension (Liver Qi rising)");
+  else txt.push("High tension (Liver fire disturbing)");
+
+  let troubleSleep = 10 - sl;
+  if(troubleSleep >=8) txt.push("Difficulty falling asleep (Heart fire / Liver fire)");
+  else if(troubleSleep >=5) txt.push("Frequent waking / vivid dreams (Liver Qi / Gallbladder)");
+  else if(troubleSleep >=2) txt.push("Light sleep (Spleen Qi / Blood deficiency)");
+  else txt.push("Sleep stable");
+
+  if(p >=8) txt.push("Significant pain (Qi stagnation & blood stasis)");
+  else if(p >=5) txt.push("Moderate pain (meridian obstruction)");
+  else if(p >=2) txt.push("Mild discomfort (Qi stagnation)");
+  else txt.push("Meridians flowing");
+
+  return txt.join(" • ");
+}
+
+function sleepTypeTCM(troubleSleep){
+  if(troubleSleep >=8) return "Difficulty falling asleep → Heart Fire / Liver Fire";
+  if(troubleSleep >=5) return "Frequent waking → Liver Qi / Gallbladder";
+  if(troubleSleep >=2) return "Light sleep → Spleen Qi / Blood deficiency";
+  return "Deep sleep → Balanced";
+}
+
+function therapyPlan(s, sl, p){
+  let troubleSleep = 10 - sl;
+  let points=[], method=[], sessions="";
+
+  if(troubleSleep >=8){
+    points.push("HT7 (Shenmen)","LV3 (Taichong)","PC6 (Neiguan)");
+    method.push("Clear Heart Fire","Calm Shen","Regulate Liver");
+    sessions="6–10 sessions (stabilize sleep)";
+  }
+  else if(troubleSleep >=5){
+    points.push("GB34 (Yanglingquan)","LV3 (Taichong)");
+    method.push("Soothe Liver Qi","Regulate Gallbladder");
+    sessions="4–8 sessions (restore rhythm)";
+  }
+  else if(troubleSleep >=2){
+    points.push("ST36 (Zusanli)","BL20 (Pishu)");
+    method.push("Tonify Spleen Qi","Nourish Blood");
+    sessions="3–6 sessions (deepen sleep)";
+  }
+
+  if(p >=5){
+    points.push("Ashi points","LI4 (Hegu)");
+    method.push("Open meridians","Release tension");
+  }
+
+  return `<b>Acupuncture:</b> ${points.join(" / ")}<br>
+  <b>Method:</b> ${method.join(" + ")}<br>
+  <b>Plan:</b> ${sessions}`;
+}
+
+function salesLine(score){
+  if(score <= 25) return "System balanced · maintain wellness";
+  if(score <= 50) return "Mild imbalance · recommended adjustment";
+  if(score <= 75) return "Recovery phase · active care advised";
+  return "Significant imbalance · intervention recommended";
+}
+
+function plan(score){
+ if(score <= 25) return "Maintenance: 1 session / month";
+ if(score <= 50) return "Stabilize: 2–3 sessions";
+ if(score <= 75) return "Adjust: 3–5 sessions";
+ return "Recovery: 6–10 sessions";
+}
+
+// ==========================================
+// 3. UI诊断与输出
+// ==========================================
+function updateExplainAndDiagnosis(){
+  let troubleSleep = 10 - sleep;
+  document.getElementById("explain").innerHTML =
+  `Stress: ${stress}<br>
+   Pain: ${pain}<br>
+   Trouble Sleep: ${troubleSleep}`;
+
+  let score = scoreSystem(stress, troubleSleep, pain) || 0;
+  let lvl = levelSystem(score);
+  let sales = salesLine(score);
+  let clinical = clinicalInsight(stress,sleep,pain);
+  let sleepTxt = sleepTypeTCM(troubleSleep);
+  let therapy = therapyPlan(stress,sleep,pain);
+  let planTxt = plan(score);
+
+  document.getElementById("diagnosis").innerHTML = `
+    <b style="color:${lvl.color}; font-size:20px;">${sales}</b><br>
+    <span style="font-size:16px; opacity:0.9;">Score: ${score} / 100 ${lvl.label ? "(" + lvl.label + ")" : ""}</span>
+    <br><br>
+    ${clinical}<br>
+    <span style="opacity:0.8">Sleep Pattern: ${sleepTxt}</span>
+    <br><br>
+    ${therapy}
+    <br><br>
+    <i>${planTxt}</i>
+  `;
+}
+
+// ==========================================
+// 4. 用户交互与仪表盘管理 (来自1.txt)
+// ==========================================
+let gVal = {sys:0, stress:0, sleep:0, pain:0};
+let gTarget = {sys:0, stress:0, sleep:0, pain:0};
+
+const stressInput = document.getElementById("stress");
+const sleepInput = document.getElementById("sleep");
+const painInput = document.getElementById("pain");
+
+function apply(){
+  stress = +stressInput.value;
+  let trouble = +sleepInput.value;
+  sleep = 10 - trouble;
+  pain = +painInput.value;
+
+  updateParticles();
+  updateExplainAndDiagnosis();
+
+  let score = scoreSystem(stress, trouble, pain);
+  gTarget.sys = score;
+  gTarget.stress = stress*10;
+  gTarget.sleep = trouble*10;
+  gTarget.pain = pain*10;
+}
+
+function drawGauge(id, value, label){
+  const canvas = document.getElementById(id);
+  const ctx = canvas.getContext("2d");
+
+  // ⭐ 关键：分辨率(文件1.txt的尺寸)
+  canvas.width = 160;
+  canvas.height = 80;
+
+  let W = canvas.width;
+  let H = canvas.height;
+
+  let cx = W/2;
+  let cy = H*0.9;
+  let r = 60;
+
+  ctx.clearRect(0,0,W,H);
+
+  // 彩色区
+  const zones = [
+    [0,25,"#22c55e"],
+    [25,50,"#eab308"],
+    [50,75,"#f97316"],
+    [75,100,"#ef4444"]
+  ];
+
+  zones.forEach(z=>{
+    ctx.beginPath();
+    ctx.arc(cx,cy,r,Math.PI + z[0]/100*Math.PI, Math.PI + z[1]/100*Math.PI);
+    ctx.strokeStyle=z[2];
+    ctx.lineWidth=8;
+    ctx.stroke();
+  });
+
+  // 指针
+  if(!canvas._v) canvas._v=0;
+  canvas._v += (value - canvas._v)*0.1;
+
+  let angle = Math.PI + canvas._v/100*Math.PI;
+
+  let x = cx + Math.cos(angle)*(r-10);
+  let y = cy + Math.sin(angle)*(r-10);
+
+  ctx.beginPath();
+  ctx.moveTo(cx,cy);
+  ctx.lineTo(x,y);
+  ctx.strokeStyle="white";
+  ctx.lineWidth=2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(cx,cy,3,0,Math.PI*2);
+  ctx.fillStyle="white";
+  ctx.fill();
+
+  // 数值
+  ctx.fillStyle="white";
+  ctx.font="12px sans-serif";
+  ctx.textAlign="center";
+  ctx.fillText(Math.round(canvas._v),cx,cy-15);
+}
+
+function updateGauges(){
+  for(let k in gVal){
+    gVal[k] += (gTarget[k]-gVal[k])*0.1;
+  }
+
+  drawGauge("g_sys", gVal.sys);
+  drawGauge("g_stress", gVal.stress);
+  drawGauge("g_sleep", gVal.sleep);
+  drawGauge("g_pain", gVal.pain);
+
+  // 文本显示
+  let s_sys = document.getElementById("txt_sys");
+  let s_stress = document.getElementById("txt_stress");
+  let s_sleep = document.getElementById("txt_sleep");
+  let s_pain = document.getElementById("txt_pain");
+
+  if(s_sys) s_sys.innerText = "Score: " + Math.round(gVal.sys);
+  if(s_stress) s_stress.innerText = "Stress: " + stress;
+  if(s_sleep) s_sleep.innerText = "Trouble Sleep: " + (10 - sleep);
+  if(s_pain) s_pain.innerText = "Pain: " + pain;
+}
+
+// ==========================================
+// 5. 五行动画系统 (来自2.txt)
+// ==========================================
+function updateParticles(){
+  function adjust(zone, level){
+    let target = Math.max(1, Math.floor(level*1.5));
+    let current = particles.filter(p => p.zone === zone);
+    
+    // 增加不足的粒子
+    if (current.length < target) {
+      let addCount = target - current.length;
+      for(let i=0; i<addCount; i++){
+        particles.push({
+          zone, 
+          angle:Math.random()*Math.PI*2,
+          radius:15 + Math.random()*20,
+          speed:0.002 + Math.random()*0.003
+        });
+      }
+    } 
+    // 删除多余的粒子
+    else if (current.length > target) {
+      let remove = current.length - target;
+      for(let i=particles.length-1; i>=0 && remove>0; i--){
+        if(particles[i].zone === zone){
+          particles.splice(i, 1);
+          remove--;
+        }
+      }
+    }
+  }
+
+  adjust("head", stress);
+  adjust("chestL", pain);
+  adjust("chestR", 10-sleep);
+  adjust("abdomen", sleep);
+
+  let lungLevel = (stress + (10 - sleep)) / 2;
+  adjust("lung", lungLevel);
+}
+
+function rainbow(t){
+  let r = Math.sin(t)*127 + 128;
+  let g = Math.sin(t+2)*127 + 128;
+  let b = Math.sin(t+4)*127 + 128;
+  return `rgb(${r},${g},${b})`;
+}
+
+let auraBase = [];
+let auraNormals = [];
+
+function initAuraPath() {
+   const path = [
+     [0, 30],     // Top center
+     [40, 35],
+     [75, 90],
+     [85, 150],
+     [60, 205],
+     [45, 230],   // Jaw outer
+     [35, 255],   // Neck outer
+     [75, 260],   // Shoulder top
+     [130, 275],  // Shoulder outer
+     [155, 330],
+     [165, 420],  // Upper arm
+     [160, 520],
+     [150, 660],  // Wrist
+     [155, 760],  // Hand
+     [140, 830]   // Bottom screen edge
+   ];
+   
+   let totalDist = 0;
+   let d = [0];
+   for(let i=0; i<path.length-1; i++) {
+     totalDist += Math.hypot(path[i+1][0]-path[i][0], path[i+1][1]-path[i][1]);
+     d.push(totalDist);
+   }
+
+   let pts = [];
+   for(let i=0; i<110; i++) {
+     let target = (i/109) * totalDist;
+     for(let j=0; j<path.length-1; j++) {
+       if (target >= d[j] && target <= d[j+1] + 1e-5) {
+         let t = (target - d[j]) / (d[j+1] - d[j]);
+         let x = path[j][0] + (path[j+1][0]-path[j][0])*t;
+         let y = path[j][1] + (path[j+1][1]-path[j][1])*t;
+         pts.push([x, y]);
+         break;
+       }
+     }
+   }
+
+   auraBase = [];
+   auraNormals = [];
+
+   // Left side (index 0 to 109): go from bottom (109 to 0)
+   for(let i=109; i>=0; i--) {
+     auraBase.push([-pts[i][0], pts[i][1]]);
+   }
+   // Right side (110 to 219)
+   for(let i=0; i<110; i++) {
+     auraBase.push([pts[i][0], pts[i][1]]);
+   }
+
+   for(let i=0; i<220; i++) {
+     let prev = auraBase[(i-1+220)%220];
+     let next = auraBase[(i+1)%220];
+     let dx = next[0] - prev[0];
+     let dy = next[1] - prev[1];
+     let len = Math.hypot(dx, dy);
+     // Outward normal for clockwise path
+     auraNormals.push([dy/len, -dx/len]);
+   }
+}
+
+// 确保初始加载时构建好路径
+initAuraPath();
+
+function drawAura(){
+  let count = 220;
+  let weakAlpha = 1 - (10-sleep)*0.06;
+  let stressAmp = stress*0.6;
+
+  for(let i=0;i<count;i++){
+    let angle = (i/count)*Math.PI*2; 
+    let base = auraBase[i];
+    let n = auraNormals[i];
+
+    if(pain > 0){
+      let blockFreq = 0.5 + pain*0.4;
+      let threshold = 0.95 - pain*0.04;
+      let blockSignal = Math.sin(angle*blockFreq*6 + time*2);
+      if(blockSignal > threshold) continue;
+    }
+
+    let spike = Math.sin(angle*20 + time*6)*stressAmp;
+    
+    // 线段基础长度 12，加上压力会导致向外抖动和变长
+    let lineLen = 12 + spike + stress * 0.5; 
+
+    // 以解剖轮廓坐标(base)为起点，向外(n)辐射光环
+    let x1 = cx + base[0];
+    let y1 = base[1];
+
+    let x2 = cx + base[0] + n[0]*lineLen;
+    let y2 = base[1] + n[1]*lineLen;
+
+    ctx.globalAlpha = Math.max(0.2, weakAlpha);
+    ctx.strokeStyle = rainbow(i*0.05 + time*2);
+    ctx.lineWidth = 2 + stress*0.1;
+
+    ctx.beginPath();
+    ctx.moveTo(x1,y1);
+    ctx.lineTo(x2,y2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawCore(x,y,color,level){
+  let pulse = 1 + Math.sin(time*2)*0.1;
+  ctx.shadowBlur = 40;
+  ctx.shadowColor = color;
+
+  let g = ctx.createRadialGradient(x,y,0,x,y,60*level*pulse);
+  g.addColorStop(0,color);
+  g.addColorStop(1,"transparent");
+
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x,y,60*level*pulse,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+}
+
+function drawParticles(){
+  particles.forEach(p=>{
+    let z = ZONES[p.zone];
+    let level =
+      p.zone==="head"?stress:
+      p.zone==="chestL"?pain:
+      p.zone==="chestR"?10-sleep:
+      p.zone==="lung"?(stress+(10-sleep))/2:
+      sleep;
+
+    p.angle += p.speed;
+    let drift = sleep<5 ? 0.3 : -0.2;
+    let x = z.x + Math.cos(p.angle)*p.radius;
+    let y = z.y + Math.sin(p.angle)*p.radius + drift;
+
+    let color =
+      p.zone==="head"?COLORS.fire:
+      p.zone==="chestL"?COLORS.wood:
+      p.zone==="chestR"?COLORS.earth:
+      p.zone==="lung"?COLORS.metal:
+      COLORS.water;
+
+    let size = 3 + level*0.5;
+    let g = ctx.createRadialGradient(x,y,0,x,y,size);
+    g.addColorStop(0,color);
+    g.addColorStop(1,"transparent");
+
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x,y,size,0,Math.PI*2);
+    ctx.fill();
+  });
+}
+
+function drawBody(){
+  ctx.save();
+  ctx.translate(cx, 0);
+
+  // 高科技光圈与虚化轮廓
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.3)";
+  ctx.lineWidth = 2;
+  ctx.shadowColor = "rgba(100, 200, 255, 0.4)";
+  ctx.shadowBlur = 15;
+
+  for(let s of [1, -1]) {
+    ctx.save();
+    ctx.scale(s, 1);
+    
+    // 躯干和四肢的外轮廓 (头, 肩, 臂, 腰, 腿)
+    ctx.beginPath();
+    ctx.moveTo(0, 60); // 头顶 (Top of head)
+    ctx.bezierCurveTo(55, 60, 65, 170, 25, 225); // 脸到下巴 (Jaw)
+    ctx.bezierCurveTo(15, 245, 15, 260, 35, 270); // 脖子和斜方肌 (Neck)
+    ctx.bezierCurveTo(90, 275, 120, 290, 130, 340); // 肩膀到大臂 (Shoulder)
+    ctx.bezierCurveTo(150, 420, 145, 520, 130, 620); // 整个前臂 (Outer Arm)
+    ctx.quadraticCurveTo(120, 680, 130, 740); // 垂下的手 (Hand drops)
+    ctx.bezierCurveTo(135, 765, 110, 765, 110, 730); // 指尖回转 (Fingertips)
+    ctx.quadraticCurveTo(100, 600, 105, 480); // 手臂内侧 (Inner Arm)
+    ctx.quadraticCurveTo(110, 400, 95, 360); // 腋下 (Armpit)
+    ctx.bezierCurveTo(75, 410, 70, 480, 85, 560); // 腰部到骨盆 (Torso / Waist / Hips)
+    ctx.bezierCurveTo(95, 660, 105, 750, 100, 820); // 腿部外侧 (Outer Leg down)
+    ctx.stroke();
+
+    // 腿部内侧 (Inner Leg)
+    ctx.beginPath();
+    ctx.moveTo(0, 660); // 裆部 (Crotch)
+    ctx.bezierCurveTo(25, 690, 35, 760, 35, 820);
+    ctx.stroke();
+
+    // 锁骨，增加人体结构的真实解剖感 (Clavicle)
+    ctx.beginPath();
+    ctx.moveTo(0, 280);
+    ctx.quadraticCurveTo(40, 295, 90, 285);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.2)";
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  // 中心任脉 (Central Meridian / Conception Vessel)
+  ctx.beginPath();
+  ctx.moveTo(0, 225);
+  ctx.lineTo(0, 660);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+  ctx.setLineDash([4, 4]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.restore();
+}
+
+function render(){
+  ctx.clearRect(0,0,c.width,c.height);
+
+  drawAura();
+  drawCore(ZONES.head.x, ZONES.head.y, COLORS.fire, 0.3 + stress*0.07);
+  drawCore(ZONES.lung.x, ZONES.lung.y, COLORS.metal, 0.3 + (stress+(10-sleep))/20);
+  drawCore(ZONES.chestL.x, ZONES.chestL.y, COLORS.wood, 0.3 + pain*0.07);
+  drawCore(ZONES.chestR.x, ZONES.chestR.y, COLORS.earth, 0.3 + (10-sleep)*0.07);
+  drawCore(ZONES.abdomen.x, ZONES.abdomen.y, COLORS.water, 0.3 + sleep*0.07);
+
+  drawParticles();
+  drawBody();
+
+  time += 0.02;
+
+  // 更新来自1.txt的仪表动画
+  updateGauges();
+
+  requestAnimationFrame(render);
+}
+
+// ==========================================
+// 6. 执行
+// ==========================================
+apply();
+render();
+</script>
+
+</body>
+</html>
